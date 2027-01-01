@@ -1,0 +1,107 @@
+name: Publish selective refresh Windows preview
+on:
+  push:
+    branches: [release/v5.8.2-selective-refresh-preview]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'Falafelrollo/openreader'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: dfeb80589459196f80804ee3b7e39e7890754760
+      SOURCE_RUN: "53164990507"
+      ARTIFACT_ID: "18411249213"
+      ARTIFACT_OUTER_SHA: 96a0e83995110d627cf253c53a389d8943cfb355e16625c20700aae7dace4dfe
+      ARTIFACT_NAME: OpenReader-SelectiveRefresh-Windows-x64-portable
+      ASSET: OpenReader-SelectiveRefresh-Windows-x64-portable.zip
+      ASSET_SHA: a20364fb2c7bb8a18c6978176325bac9110c8d24f11f7ff34462006e6b2d6bf5
+      EXE_SHA: f2b4c8dd1e3a15e675f840ab5a4dfb9b17bac33733a3acd4245d4dcb5529cc71
+      RELEASE_TAG: v5.8.2-selective-refresh-preview
+    steps:
+      - name: Verify source run, download exact artifact and inspect package
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > run.json
+          jq -e --arg sha "$SOURCE_SHA" '.conclusion == "success" and .head_sha == $sha and .head_branch == "test/selective-refresh-windows"' run.json >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > artifact.json
+          jq -e --arg sha "$SOURCE_SHA" --arg digest "sha256:$ARTIFACT_OUTER_SHA" --arg name "$ARTIFACT_NAME" --argjson run "$SOURCE_RUN" '.expired == false and .name == $name and .digest == $digest and .workflow_run.id == $run and .workflow_run.head_sha == $sha' artifact.json >/dev/null
+          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --name "$ARTIFACT_NAME" --dir preview
+          test "$(find preview -type f | wc -l)" -eq 1
+          test -f "preview/$ASSET"
+          printf '%s  %s\n' "$ASSET_SHA" "preview/$ASSET" | sha256sum -c -
+          python - <<'PY'
+          import hashlib
+          import os
+          import pathlib
+          import zipfile
+          path = pathlib.Path("preview") / os.environ["ASSET"]
+          with zipfile.ZipFile(path) as archive:
+              names = set(archive.namelist())
+              required = {
+                  "OpenReader Desktop.exe",
+                  "TEST-BUILD.txt",
+                  "resources/runtime/app/.next/BUILD_ID",
+                  "resources/runtime/ffmpeg/LICENSE.txt",
+                  "resources/runtime/ffmpeg/SOURCE.txt",
+              }
+              if not required <= names:
+                  raise SystemExit(f"Missing package entries: {required - names}")
+              for name in names:
+                  p = pathlib.PurePosixPath(name.replace(chr(92), "/"))
+                  if p.is_absolute() or ".." in p.parts or (p.parts and ":" in p.parts[0]):
+                      raise SystemExit(f"Unexpected unsafe ZIP path: {name}")
+              provenance = archive.read("TEST-BUILD.txt").decode("utf-8-sig")
+              assert f"Git commit: {os.environ['SOURCE_SHA']}" in provenance
+              assert "OpenReaderSelectiveRefreshTest" in provenance
+              assert "Automatic updates and protocol registration disabled." in provenance
+              assert archive.read("resources/runtime/app/.next/BUILD_ID").strip()
+              with archive.open("OpenReader Desktop.exe") as exe:
+                  assert hashlib.file_digest(exe, "sha256").hexdigest() == os.environ["EXE_SHA"]
+              assert archive.testzip() is None
+              print("Verified exact source, complete runtime, executable hash, license files and ZIP integrity.")
+          PY
+          printf '%s  %s\n' "$ASSET_SHA" "$ASSET" > "preview/$ASSET.sha256"
+          gh api "repos/$GITHUB_REPOSITORY/contents/LICENSE?ref=$SOURCE_SHA" --jq .content | base64 -d > preview/LICENSE.txt
+          test "$(git hash-object preview/LICENSE.txt)" = "898eb7dd6f320a135bafc6c7a3bddcb723854075"
+          cat > preview/NOTICE.txt <<'EOF'
+          OpenReader is MIT-licensed, Copyright (c) 2025 Richard Roberson.
+          This unofficial fork preview is built from:
+          https://github.com/Falafelrollo/openreader/tree/dfeb80589459196f80804ee3b7e39e7890754760
+          Original upstream project: https://github.com/richardr1126/openreader
+          The archive includes third-party runtime components and their license notices.
+          The bundled LGPL FFmpeg 9.0.2 build includes LICENSE.txt and SOURCE.txt under resources/runtime/ffmpeg.
+          Exact FFmpeg, LAME and libopus sources, build script, and checksums remain available at:
+          https://github.com/richardr1126/openreader/releases/tag/ffmpeg-lgpl-9.0.2-3
+          EOF
+      - name: Publish only this unsigned Windows x64 preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          **Unofficial Windows x64 portable preview.** This is a fork build for testing selective pronunciation refresh with OpenReader Remote, not an official upstream release or a signed production installer.
+
+          - Exact source: [dfeb805](https://github.com/Falafelrollo/openreader/commit/dfeb80589459196f80804ee3b7e39e7890754760).
+          - [Verified hosted build and tests](https://github.com/Falafelrollo/openreader/actions/runs/53164990507).
+          - SHA-256 is available separately. Verify it before extracting the ZIP.
+          - The preview is unsigned. Automatic updates and protocol registration are disabled.
+
+          Extract the complete ZIP into a new directory and run `OpenReader Desktop.exe`. By default this build uses the **separate** `%APPDATA%\OpenReaderSelectiveRefreshTest` profile, so it does not open your existing library.
+
+          Advanced use only: to open the existing OpenReader library, first make a verified backup of the complete existing profile, fully exit the official OpenReader (including its background runtime), and pass the absolute existing profile directory with `--user-data-dir`. For example, from PowerShell in the extracted folder:
+
+          ```powershell
+          & ".\OpenReader Desktop.exe" "--user-data-dir=$env:APPDATA\OpenReader"
+          ```
+
+          Never run both builds against the same profile at once. Fully exit the preview before returning to the official app. Existing connected apps may need to be reauthorized after a profile or port change. A preview may change library data; restore your verified backup if necessary.
+
+          [OpenReader upstream](https://github.com/richardr1126/openreader) maintains the official releases. Source and license notices are included here; exact bundled LGPL FFmpeg sources and build instructions are linked in NOTICE.txt.
+          EOF
+          gh release create "$RELEASE_TAG" "preview/$ASSET" "preview/$ASSET.sha256" preview/LICENSE.txt preview/NOTICE.txt --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --title "OpenReader 5.8.2 Selective Refresh Preview (Windows x64, unofficial)" --prerelease --latest=false --notes-file notes.md
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" | jq -e --arg sha "$SOURCE_SHA" '.object.type == "commit" and .object.sha == $sha'
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" | jq -e --arg name "$ASSET" --arg digest "sha256:$ASSET_SHA" '.prerelease == true and .draft == false and ([.assets[] | select(.name == $name and .digest == $digest)] | length) == 1'
