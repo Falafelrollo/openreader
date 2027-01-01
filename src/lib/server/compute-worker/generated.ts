@@ -3101,6 +3101,7 @@ export interface paths {
                         /** @enum {string} */
                         readerType: "pdf" | "epub" | "html";
                         planObjectKey: string;
+                        planIncarnation: string;
                         settingsJson: string;
                         /** @enum {string} */
                         action: "preview" | "render";

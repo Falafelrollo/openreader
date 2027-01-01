@@ -4,6 +4,8 @@ import { mapSpeechTextSegments, normalizeSpeechText, remapSpeechAlignment, speec
 import { normalizeLocator, normalizeSegmentText } from '@openreader/tts/segments';
 import { normalizeVoiceCustomization } from '@openreader/tts/voice-customization';
 import type { ArtifactStorage } from '../../infrastructure/storage';
+import type { TtsPlaybackSegmentInput } from './plan';
+import type { SpokenText } from '@openreader/tts/speech-text';
 import { kokoroMedialApostropheChanges, synthesizeKokoro } from '../../inference/kokoro/engine';
 import { mapWordsToSentenceOffsets } from '../../inference/whisper/timestamps';
 import { parseTtsSettings, readPersistedTtsPlaybackPlanSegments } from './plan';
@@ -16,7 +18,7 @@ export const PRONUNCIATION_REFRESH_REVISION = 'kokoro-medial-apostrophes-v1';
 export const PRONUNCIATION_REFRESH_PAGE_SIZE = 256;
 export type PronunciationRefreshRequest = {
   documentId: string; documentVersion: number; readerType: 'pdf' | 'epub' | 'html';
-  planObjectKey: string; settingsJson: string;
+  planObjectKey: string; planIncarnation: string; settingsJson: string;
   action: 'preview' | 'render'; offset?: number; ordinal?: number;
 };
 
@@ -26,6 +28,57 @@ type Dependencies = Pick<TtsVoicePreviewDeps, 'resolveCredentials' | 'acquirePro
 
 export class PronunciationRefreshRejected extends Error {
   constructor(public readonly reason: string) { super(reason); }
+}
+
+// Artifacts are immutable within a plan incarnation. The same canonical key
+// can be rebuilt after cache eviction, so include the owned operation identity.
+// Public requests independently resolve the current owned
+// plan before calling this worker. Never key by document or ordinal alone.
+const PLAN_CACHE_TTL_MS = 180_000;
+const PLAN_CACHE_LIMIT = 2;
+const PLAN_CACHE_BYTES = 96 * 1024 * 1024;
+type MappedPlan = { plan: TtsPlaybackSegmentInput[]; byOrdinal: Map<number, TtsPlaybackSegmentInput>; mapped: Map<number, SpokenText> };
+type CachedPlan = MappedPlan & { expires: number; bytes: number };
+const planCaches = new WeakMap<Dependencies['storage'], Map<string, CachedPlan>>();
+
+async function mappedRefreshPlan(input: PronunciationRefreshRequest, deps: Dependencies,
+  settings: ReturnType<typeof parseTtsSettings>, signal?: AbortSignal): Promise<MappedPlan> {
+  signal?.throwIfAborted();
+  const cacheKey = createHash('sha256').update(JSON.stringify([input.planObjectKey, input.documentId,
+    input.documentVersion, input.readerType, input.planIncarnation, input.settingsJson])).digest('hex');
+  let cache = planCaches.get(deps.storage);
+  if (!cache) { cache = new Map(); planCaches.set(deps.storage, cache); }
+  const now = Date.now();
+  for (const [key, entry] of cache) if (entry.expires <= now) cache.delete(key);
+  const hit = cache.get(cacheKey);
+  if (hit) {
+    cache.delete(cacheKey);
+    cache.set(cacheKey, { ...hit, expires: now + PLAN_CACHE_TTL_MS });
+    return hit;
+  }
+  const plan = await readPersistedTtsPlaybackPlanSegments(deps.storage, input.planObjectKey, input);
+  signal?.throwIfAborted();
+  if (!plan?.length) throw new PronunciationRefreshRejected('The reading plan is no longer available');
+  const mapped = mapSpeechTextSegments(plan, normalizeSpeechText(settings.speechText),
+    segment => speechTextSection(normalizeLocator(segment.locator as never)));
+  const byOrdinal = new Map(plan.map(segment => [segment.ordinal, segment]));
+  signal?.throwIfAborted();
+  // Conservative memory estimate, including source offsets and locator objects.
+  const bytes = plan.reduce((n, segment) => n + 384 + 2 * (segment.text.length +
+    (segment.segmentKey?.length ?? 0) + JSON.stringify(segment.locator ?? null).length), 0)
+    + [...mapped.values()].reduce((n, value) => n + 128 + value.text.length * 2 + (value.sourceOffsets?.length ?? 0) * 8, 0);
+  const result = { plan, mapped, byOrdinal };
+  if (bytes <= PLAN_CACHE_BYTES) {
+    cache.delete(cacheKey);
+    let used = [...cache.values()].reduce((n, entry) => n + entry.bytes, 0);
+    while (cache.size && (cache.size >= PLAN_CACHE_LIMIT || used + bytes > PLAN_CACHE_BYTES)) {
+      const oldest = cache.keys().next().value!;
+      used -= cache.get(oldest)!.bytes;
+      cache.delete(oldest);
+    }
+    cache.set(cacheKey, { ...result, bytes, expires: Date.now() + PLAN_CACHE_TTL_MS });
+  }
+  return result;
 }
 
 /**
@@ -43,17 +96,15 @@ export async function pronunciationRefresh(input: PronunciationRefreshRequest, d
   const credentials = await deps.resolveCredentials(settings.providerRef, signal ? { signal } : {});
   if (credentials.providerType !== 'kokoro-local') throw new PronunciationRefreshRejected('Only local Kokoro playback is supported');
   const effective = resolveEffectiveTtsSettings(settings, credentials);
-  const plan = await readPersistedTtsPlaybackPlanSegments(deps.storage, input.planObjectKey, input);
-  if (!plan?.length) throw new PronunciationRefreshRejected('The reading plan is no longer available');
-  const mapped = mapSpeechTextSegments(plan, normalizeSpeechText(settings.speechText),
-    segment => speechTextSection(normalizeLocator(segment.locator as never)));
+  const { plan, mapped, byOrdinal } = await mappedRefreshPlan(input, deps, settings, signal);
   const source = (segment: typeof plan[number]) => normalizeSegmentText(segment.text);
   const mapping = (segment: typeof plan[number]) => mapped.get(segment.ordinal) ?? { text: source(segment) };
   // No provider calls or generation during preview; model loading and
   // phonemization are still bounded by the request's admission/worker slot.
+  const selected = input.ordinal === undefined ? undefined : byOrdinal.get(input.ordinal);
   const page = input.action === 'preview'
     ? plan.slice(input.offset ?? 0, (input.offset ?? 0) + PRONUNCIATION_REFRESH_PAGE_SIZE)
-    : plan.filter(segment => segment.ordinal === input.ordinal);
+    : selected === undefined ? [] : [selected];
   if (input.action === 'render' && page.length !== 1) throw new PronunciationRefreshRejected('Invalid sentence ordinal');
   if (input.action === 'preview' && (input.offset ?? 0) >= plan.length) throw new PronunciationRefreshRejected('Invalid preview offset');
   const release = await (deps.acquireProviderCapacity?.({ providerRef: credentials.providerRef, characters: input.action === 'render' ? source(page[0]!).length : 1, signal }) ?? Promise.resolve(async () => undefined));

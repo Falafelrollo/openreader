@@ -22,7 +22,7 @@ beforeEach(()=>{vi.clearAllMocks();m.principal.mockResolvedValue({userId:'owner'
 test('owned preview is metered for admission but does not synthesize or charge characters',async()=>{
   const response=await POST(req({action:'preview',planId:'p',planSignature:'s',offset:0}),context);
   expect(response.status).toBe(200);expect(await response.json()).toMatchObject({identity});
-  expect(m.worker.mock.calls[0][0]).toMatchObject({documentId:id,planObjectKey:'canonical',settingsJson:'settings',action:'preview',offset:0});
+  expect(m.worker.mock.calls[0][0]).toMatchObject({documentId:id,planObjectKey:'canonical',planIncarnation:identity,settingsJson:'settings',action:'preview',offset:0});
   expect(m.consume).not.toHaveBeenCalled();expect(m.finish).toHaveBeenCalledWith({admissionId:'slot',state:'finished'});
 });
 test('rejects unauthorized and stale selections without calling worker',async()=>{
@@ -38,6 +38,21 @@ test('render uses canonical selected text for usage and sends only the prepared 
   const response=await POST(req({action:'render',planId:'p',planSignature:'s',identity,ordinal:0}),context);
   expect(response.status).toBe(200);
   expect(m.consume.mock.calls[0][0]).toMatchObject({action:'tts_synthesis',units:plan.segments[0].text.length,subject:{userId:'owner'}});
-  expect(m.worker.mock.calls[0][0]).toMatchObject({documentVersion:1,planObjectKey:'canonical',settingsJson:'settings',action:'render',ordinal:0});
+  expect(m.worker.mock.calls[0][0]).toMatchObject({documentVersion:1,planObjectKey:'canonical',planIncarnation:identity,settingsJson:'settings',action:'render',ordinal:0});
   expect(m.finish).toHaveBeenCalledWith({admissionId:'slot',state:'finished'});
+});
+
+test('correction deadline returns a retryable timeout and releases admission',async()=>{
+  const deadline=new AbortController();
+  const timeout=vi.spyOn(AbortSignal,'timeout').mockReturnValue(deadline.signal);
+  try {
+    m.worker.mockImplementationOnce(async (_input,signal:AbortSignal)=>{
+      deadline.abort(new DOMException('Timed out','TimeoutError'));
+      signal.throwIfAborted();
+    });
+    const response=await POST(req({action:'render',planId:'p',planSignature:'s',identity,ordinal:0}),context);
+    expect(response.status).toBe(504);
+    expect(await response.json()).toMatchObject({error:{code:'PRONUNCIATION_REFRESH_TIMEOUT'}});
+    expect(m.finish).toHaveBeenCalledWith({admissionId:'slot',state:'cancelled'});
+  } finally { timeout.mockRestore(); }
 });

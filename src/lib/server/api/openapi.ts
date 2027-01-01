@@ -294,6 +294,7 @@ export const publicApiSpec = {
           object({ identity: string, revision: string, ordinal: integer, segmentKey: nullableString, textHash: string, audioHash: string, audio: { ...string, description: 'Base64 MP3 without ID3 metadata.' }, durationMs: number, alignment: { type: 'object' } }),
         ] }),
         '409': { ...errorResponse, description: 'The prepared plan, voice or pronunciation refresh selection changed.' },
+        '504': { ...errorResponse, description: 'The correction exceeded its deadline. Existing audio is unchanged.' },
       }, { requestBody: body({ oneOf: [
         object({ action: enumeration('preview'), planId: string, planSignature: string, offset: integer }, ['action', 'planId', 'planSignature']),
         object({ action: enumeration('render'), planId: string, planSignature: string, identity: string, ordinal: integer }),
