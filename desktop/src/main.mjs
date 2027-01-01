@@ -22,7 +22,7 @@ const srcDir = path.dirname(fileURLToPath(import.meta.url));
 // Honor Chromium's explicit isolated profile for a test launch; normal
 // launches and protocol links keep the existing owner data directory.
 const explicitProfile = app.commandLine.getSwitchValue('user-data-dir');
-const dataDir = path.isAbsolute(explicitProfile) ? explicitProfile : path.join(app.getPath('appData'), 'OpenReader');
+const dataDir = path.isAbsolute(explicitProfile) ? explicitProfile : path.join(app.getPath('appData'), 'OpenReaderSelectiveRefreshTest');
 mkdirSync(dataDir, { recursive: true });
 app.setPath('userData', dataDir);
 if (process.platform === 'win32') app.setAppUserModelId(DESKTOP_APP_ID);
@@ -386,7 +386,8 @@ if (!app.requestSingleInstanceLock()) {
   });
   handoffLinksInArgv(process.argv.slice(1)).forEach(openHandoff);
   // A development run would take the links from the installed app.
-  if (app.isPackaged) app.setAsDefaultProtocolClient(PROTOCOL);
+  // Fork test build must not take over the installed application's protocol.
+  // Use the ordinary login/device approval URL for this isolated profile.
 
   app.on('second-instance', (_event, argv) => {
     openDocuments(documentPathsInArgv(argv.slice(1)));

@@ -1,0 +1,53 @@
+name: Selective refresh Windows test build
+on:
+  push:
+    branches: [test/selective-refresh-windows]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-test:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      AUTH_SECRET: build-placeholder-secret-value-32chars!!
+      BASE_URL: http://localhost:3003
+      NEXT_TELEMETRY_DISABLED: 1
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - name: Verify pronunciation and API tests
+        shell: pwsh
+        run: |
+          pnpm test:unit packages/compute-worker/tests/unit/pronunciation-refresh.test.ts packages/compute-worker/tests/unit/kokoro-misaki-g2p.test.ts packages/compute-worker/tests/unit/playback-kokoro-timings.test.ts tests/unit/public-pronunciation-refresh.vitest.spec.ts tests/unit/public-playback-routes.vitest.spec.ts tests/unit/public-api-openapi.vitest.spec.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm compute:openapi:check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build
+        shell: bash
+        run: OPENREADER_DESKTOP_BUILD_VERSION="$(node -p "require('./desktop/package.json').version")" pnpm build
+      - run: pnpm --dir desktop install --frozen-lockfile
+      - run: pnpm --dir desktop run stage
+      - run: pnpm --dir desktop smoke
+      - run: pnpm --dir desktop package
+      - name: Record build source
+        shell: pwsh
+        run: |
+          $path = "desktop/dist/win-unpacked"
+          if (!(Test-Path -LiteralPath "$path/OpenReader Desktop.exe")) { throw "Portable build unavailable" }
+          @("Selective pronunciation refresh test build", "Git commit: $env:GITHUB_SHA", "Default profile: OpenReaderSelectiveRefreshTest", "Automatic updates and protocol registration disabled. Do not select an existing library profile without a verified backup and closing the installed app.") | Set-Content -LiteralPath "$path/TEST-BUILD.txt" -Encoding UTF8
+          Get-FileHash -LiteralPath "$path/OpenReader Desktop.exe" -Algorithm SHA256 | Format-List | Out-String | Add-Content -LiteralPath "$path/TEST-BUILD.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenReader-SelectiveRefresh-Windows-x64-portable
+          path: desktop/dist/win-unpacked/
+          if-no-files-found: error
+          retention-days: 7

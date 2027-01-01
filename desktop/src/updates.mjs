@@ -47,7 +47,8 @@ function shortMessage(error) {
  */
 export function createUpdates({ beforeInstall, onChange }) {
   // Unpackaged runs have no app-update.yml to read.
-  const supported = app.isPackaged;
+  // Local fork test build: never download or install the upstream application.
+  const supported = false;
   const preferencesFile = () => path.join(app.getPath('userData'), 'updates.json');
   let state = { status: 'idle', version: null, percent: null };
   let checking = null;
