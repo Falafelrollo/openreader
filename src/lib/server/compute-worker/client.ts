@@ -424,7 +424,7 @@ export class ComputeWorkerClient {
   /** Separate corrected fragments; does not mutate canonical playback audio. */
   async pronunciationRefresh(input: {
     documentId: string; documentVersion: number; readerType: 'pdf' | 'epub' | 'html';
-    planObjectKey: string; settingsJson: string;
+    planObjectKey: string; planIncarnation: string; settingsJson: string;
     action: 'preview' | 'render'; offset?: number; ordinal?: number;
   }, signal?: AbortSignal): Promise<unknown> {
     return this.requestJson('POST', '/v1/tts-playback/pronunciation-refresh', input, signal ? { signal } : undefined);

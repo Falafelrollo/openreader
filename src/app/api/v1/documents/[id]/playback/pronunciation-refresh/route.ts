@@ -51,6 +51,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const admission = await reserveComputeAdmission({ policy, action: 'tts_playback', requestKey: 'tts-refresh:' + id, subject });
     if (!admission.allowed || !admission.admissionId) return limited(admission.retryAfterMs);
     let state: 'finished' | 'cancelled' = 'cancelled';
+    // Bound the upstream request within the 120-second admission lease. The
+    // PC bridge waits 150 seconds; Android waits 180 seconds.
+    const deadline = AbortSignal.timeout(105_000);
+    const signal = AbortSignal.any([request.signal, deadline]);
     try {
       await activateComputeAdmission({ admissionId: admission.admissionId, leaseSeconds: 120 });
       if (selected) {
@@ -60,12 +64,13 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       }
       const result = await new ComputeWorkerClient().pronunciationRefresh({
         documentId, documentVersion: scope.documentVersion, readerType: scope.readerType,
-        planObjectKey: plan.planObjectKey, settingsJson, action, ...(action === 'preview' ? { offset: typeof offset === 'number' ? offset : 0 } : { ordinal: ordinal as number }),
-      }, request.signal);
+        planObjectKey: plan.planObjectKey, planIncarnation: refreshIdentity, settingsJson, action, ...(action === 'preview' ? { offset: typeof offset === 'number' ? offset : 0 } : { ordinal: ordinal as number }),
+      }, signal);
       state = 'finished';
       return NextResponse.json({ ...(result as object), identity: refreshIdentity }, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch (error) {
       const refusal = computeWorkerRefusal(error);
+      if (deadline.aborted || refusal?.status === 504) return apiErrorResponse(504, 'PRONUNCIATION_REFRESH_TIMEOUT', 'Pronunciation correction took too long. Retry this sentence; existing audio was kept.');
       if (refusal?.code === 'PRONUNCIATION_REFRESH_REJECTED') return apiErrorResponse(409, refusal.code, 'Sentence is not eligible for this refresh.');
       throw error;
     } finally { await finishComputeAdmission({ admissionId: admission.admissionId, state }).catch(() => undefined); }

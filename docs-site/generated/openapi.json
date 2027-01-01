@@ -4111,6 +4111,16 @@
               }
             }
           },
+          "504": {
+            "description": "The correction exceeded its deadline. Existing audio is unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "default": {
             "description": "Request failed. Inspect error.code and error.message.",
             "content": {

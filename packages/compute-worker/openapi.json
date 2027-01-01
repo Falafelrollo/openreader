@@ -13187,6 +13187,10 @@
                     "minLength": 1,
                     "maxLength": 2048
                   },
+                  "planIncarnation": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
                   "settingsJson": {
                     "type": "string",
                     "minLength": 1,
@@ -13215,6 +13219,7 @@
                   "documentVersion",
                   "readerType",
                   "planObjectKey",
+                  "planIncarnation",
                   "settingsJson",
                   "action"
                 ],

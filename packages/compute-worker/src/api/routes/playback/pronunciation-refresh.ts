@@ -9,6 +9,7 @@ const requestSchema = z.object({
   documentVersion: z.number().int().nonnegative(),
   readerType: z.enum(['pdf', 'epub', 'html']),
   planObjectKey: z.string().min(1).max(2048),
+  planIncarnation: z.string().regex(/^[a-f0-9]{64}$/),
   settingsJson: z.string().min(1).max(50000),
   action: z.enum(['preview', 'render']),
   offset: z.number().int().nonnegative().max(10_000_000).optional(),
