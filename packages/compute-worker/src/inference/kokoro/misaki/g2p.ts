@@ -452,11 +452,11 @@ export class G2P {
     }
   }
 
-  phonemize(text: string, options: { preprocess?: boolean } = {}): G2PResult {
+  phonemize(text: string, options: { preprocess?: boolean; legacyMedialApostrophes?: boolean } = {}): G2PResult {
     const prepared = options.preprocess === false ? { text, features: [] } : G2P.preprocess(text);
     // Some book exports use a grave or acute accent in place of a medial
     // apostrophe. Keep the substitution length-preserving for word spans.
-    const normalized = prepared.text.replace(/(?<=\p{L})[`´](?=\p{L})/gu, "'");
+    const normalized = options.legacyMedialApostrophes ? prepared.text : prepared.text.replace(/(?<=\p{L})[`´](?=\p{L})/gu, "'");
     const tokens = this.foldLeft(this.tokenize(normalized, prepared.features));
     const units = G2P.retokenize(tokens);
     let ctx = emptyTokenContext();
@@ -466,7 +466,7 @@ export class G2P {
       if (unit.kind === 'token') {
         const { token } = unit;
         if (token.phonemes === null) {
-          const [phonemes, rating] = this.lexicon.resolve(cloneToken(token), ctx);
+          const [phonemes, rating] = this.lexicon.resolve(cloneToken(token), ctx, options.legacyMedialApostrophes);
           token.phonemes = phonemes;
           token._.rating = rating;
         }
@@ -480,7 +480,7 @@ export class G2P {
       while (left < right) {
         const slice = group.slice(left, right);
         const combined = slice.some((t) => t._.alias !== null || t.phonemes !== null) ? null : mergeTokens(slice);
-        const [phonemes, rating] = combined === null ? [null, null] : this.lexicon.resolve(combined, ctx);
+        const [phonemes, rating] = combined === null ? [null, null] : this.lexicon.resolve(combined, ctx, options.legacyMedialApostrophes);
         if (phonemes !== null) {
           group[left]!.phonemes = phonemes;
           group[left]!._.rating = rating;

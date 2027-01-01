@@ -76,6 +76,15 @@ describe('Misaki G2P', () => {
     }
   });
 
+  it('detects changed phonemes without treating ordinary apostrophes as stale', () => {
+    for (const text of ["Gand'alf", "Zorva'nel", 'Don´t stop.', 'Don`t stop.']) {
+      expect(g2p.phonemize(text, { legacyMedialApostrophes: true }).phonemes, text).not.toBe(say(text));
+    }
+    for (const text of ["Don't stop.", "Richard's book", "the boys' room", "he said 'stop' loudly", "What're you doing?"]) {
+      expect(g2p.phonemize(text, { legacyMedialApostrophes: true }).phonemes, text).toBe(say(text));
+    }
+  });
+
   it('normalizes malformed medial apostrophes without changing timing text', () => {
     for (const dialect of [g2p, createG2P(true)]) {
       const expected = dialect.phonemize("Don't stop.").phonemes;

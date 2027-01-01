@@ -274,10 +274,11 @@ export const publicApiSpec = {
       post: operation('prepareDocumentPlayback', 'Speech', 'Prepare the document reading plan', ['audio:generate', 'documents:read'], {
         '200': response('Canonical reading plan for this document version.', object({
           status: enumeration('ready'), documentId: docId, documentVersion: integer,
-          readerType: enumeration('html', 'epub', 'pdf'), planId: string, planSignature: string, segments: array(object({
+          readerType: enumeration('html', 'epub', 'pdf'), planId: string, planSignature: string,
+          pronunciationRefreshIdentity: { ...string, description: 'Optional local Kokoro MP3 correction identity; changes with plan and effective speech settings.' }, segments: array(object({
             ordinal: integer, segmentKey: nullableString, text: string, locator: { type: ['object', 'null'] },
           })), initialPosition: { type: ['object', 'null'] },
-        })),
+        }, ['status', 'documentId', 'documentVersion', 'readerType', 'planId', 'planSignature', 'segments', 'initialPosition'])),
         '202': response('Plan is preparing. Wait for the direct worker event, then repeat preparation.', object({
           status: enumeration('pending'), operationId: string, eventTicket: ref('OperationEventTicket'),
         })),
@@ -286,6 +287,17 @@ export const publicApiSpec = {
         description: 'Also requires documents:read. Uses the ordinary reader plan and saved voice and document settings. Does not start narration.',
       }),
     },
+    '/documents/{id}/playback/pronunciation-refresh': { parameters: [parameter('id', 'path', docId)],
+      post: operation('refreshPronunciation', 'Speech', 'Preview or synthesize corrected local Kokoro sentences', ['audio:generate', 'documents:read'], {
+        '200': response('Preview page or a separately rendered, timed MP3 fragment.', { oneOf: [
+          object({ identity: string, revision: string, count: integer, ordinals: array(integer), nextOffset: nullableNumber }),
+          object({ identity: string, revision: string, ordinal: integer, segmentKey: nullableString, textHash: string, audioHash: string, audio: { ...string, description: 'Base64 MP3 without ID3 metadata.' }, durationMs: number, alignment: { type: 'object' } }),
+        ] }),
+        '409': { ...errorResponse, description: 'The prepared plan, voice or pronunciation refresh selection changed.' },
+      }, { requestBody: body({ oneOf: [
+        object({ action: enumeration('preview'), planId: string, planSignature: string, offset: integer }, ['action', 'planId', 'planSignature']),
+        object({ action: enumeration('render'), planId: string, planSignature: string, identity: string, ordinal: integer }),
+      ] }), description: 'Local English Kokoro MP3 only. Preview compares former and current phonemes in bounded pages without synthesizing. Render returns one affected sentence with original word offsets and checksums from the owned plan. The canonical audio, exports and positions are unchanged; a client may store the verified correction separately.' }) },
     '/documents/{id}/playback/sessions': { parameters: [parameter('id', 'path', docId)],
       post: operation('prepareDocumentPlaybackSession', 'Speech', 'Prepare a document playback session', ['audio:generate', 'documents:read'], {
         '202': response('The canonical session and its direct worker audio URL.', object({

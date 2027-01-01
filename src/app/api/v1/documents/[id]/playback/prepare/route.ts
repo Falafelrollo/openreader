@@ -5,6 +5,7 @@ import { isValidDocumentId } from '@/lib/server/documents/blobstore';
 import { issueOperationEventTicket } from '@/lib/server/compute-worker/operation-event-ticket';
 import { resolveOwnedReaderPreparation } from '@/lib/server/reader/bootstrap';
 import { resolveUserDocumentScope } from '@/lib/server/tts/segments-auth';
+import { pronunciationRefreshIdentity } from '@/lib/server/tts/pronunciation-refresh-identity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,7 +36,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         eventTicket: issueOperationEventTicket(operationId, 'reader-bootstrap'),
       }, { status: 202, headers: { 'Referrer-Policy': 'no-referrer' } });
     }
-    const { document, readyPlan: { plan }, initialPosition } = outcome;
+    const { document, readyPlan: { plan, request: playbackRequest, planningInput }, initialPosition } = outcome;
+    const refreshIdentity = playbackRequest?.settings?.providerType === 'kokoro-local' && !playbackRequest.settings.audioStorageFormat
+      && plan.planId && plan.planSignature && planningInput?.settingsHash
+      ? pronunciationRefreshIdentity(scope, documentId, { planId: plan.planId, planSignature: plan.planSignature }, planningInput.settingsHash) : undefined;
     return NextResponse.json({
       status: 'ready',
       documentId,
@@ -43,6 +47,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       readerType: document.type,
       planId: plan.planId,
       planSignature: plan.planSignature,
+      ...(refreshIdentity ? { pronunciationRefreshIdentity: refreshIdentity } : {}),
       segments: plan.segments,
       initialPosition,
     });

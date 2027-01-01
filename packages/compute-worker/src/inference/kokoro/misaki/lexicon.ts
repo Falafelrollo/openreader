@@ -663,7 +663,7 @@ export class Lexicon {
   }
 
   /** Phonemes and a confidence rating for one token, or `[null, null]`. */
-  resolve(token: MToken, ctx: TokenContext): LexiconResult {
+  resolve(token: MToken, ctx: TokenContext, legacyMedialApostrophes = false): LexiconResult {
     // An alias can be a phrase: "mph" is said "miles per hour".
     const alias = token._.alias;
     if (alias !== null && alias.includes(' ')) {
@@ -671,7 +671,7 @@ export class Lexicon {
       for (const piece of alias.split(' ').filter(Boolean)) {
         const sub = cloneToken(token);
         sub._.alias = piece;
-        const resolved = this.resolve(sub, ctx)[0];
+        const resolved = this.resolve(sub, ctx, legacyMedialApostrophes)[0];
         if (resolved === null) return NONE;
         parts.push(resolved);
       }
@@ -724,7 +724,7 @@ export class Lexicon {
     // Unknown names such as Gand'alf are not accepted by the letter-only
     // spelling rules. Ignore medial apostrophes at this final fallback, after
     // known words and possessives, and keep short name prefixes such as O'.
-    const guessed = this.letterToSound?.guess(base.replace(/(?<=\p{L}{2})'(?=\p{L}{2})/gu, '')) ?? null;
+    const guessed = this.letterToSound?.guess(legacyMedialApostrophes ? base : base.replace(/(?<=\p{L}{2})'(?=\p{L}{2})/gu, '')) ?? null;
     const withEnding = guessed === null ? null : (reattach ? reattach(guessed) : guessed);
     if (withEnding) {
       return [applyStress(this.appendCurrency(withEnding, token._.currency), token._.stress), 1];

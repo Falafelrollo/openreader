@@ -246,6 +246,7 @@ export async function createAdmittedPlaybackPlanOperation(input: {
 export type PreparedReaderPlan = {
   plan: ReaderPayload['plan'];
   request: ReaderPlaybackPreparation['request'];
+  planningInput: { settingsHash: string; settingsJson: string };
   loadInitialTimeline: () => Promise<ReaderPlaybackPreparation['seekLayout']>;
 };
 
@@ -344,6 +345,7 @@ export async function resolveReaderPlaybackPlan(
     }), { documentId, readerType: scope.readerType });
   return {
     plan,
+    planningInput,
     request: {
       documentId,
       settings: parsed.settings,

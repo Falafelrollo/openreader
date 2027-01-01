@@ -3827,6 +3827,10 @@
                     "planSignature": {
                       "type": "string"
                     },
+                    "pronunciationRefreshIdentity": {
+                      "type": "string",
+                      "description": "Optional local Kokoro MP3 correction identity; changes with plan and effective speech settings."
+                    },
                     "segments": {
                       "type": "array",
                       "items": {
@@ -3951,6 +3955,240 @@
           }
         ],
         "description": "Also requires documents:read. Uses the ordinary reader plan and saved voice and document settings. Does not start narration."
+      }
+    },
+    "/documents/{id}/playback/pronunciation-refresh": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "refreshPronunciation",
+        "tags": [
+          "Speech"
+        ],
+        "summary": "Preview or synthesize corrected local Kokoro sentences",
+        "x-required-scope": "audio:generate",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "secureSessionCookie": []
+          },
+          {
+            "oauth": [
+              "audio:generate",
+              "documents:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview page or a separately rendered, timed MP3 fragment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "identity": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "type": "integer"
+                        },
+                        "ordinals": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "nextOffset": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "identity",
+                        "revision",
+                        "count",
+                        "ordinals",
+                        "nextOffset"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "identity": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "string"
+                        },
+                        "ordinal": {
+                          "type": "integer"
+                        },
+                        "segmentKey": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "textHash": {
+                          "type": "string"
+                        },
+                        "audioHash": {
+                          "type": "string"
+                        },
+                        "audio": {
+                          "type": "string",
+                          "description": "Base64 MP3 without ID3 metadata."
+                        },
+                        "durationMs": {
+                          "type": "number"
+                        },
+                        "alignment": {
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "identity",
+                        "revision",
+                        "ordinal",
+                        "segmentKey",
+                        "textHash",
+                        "audioHash",
+                        "audio",
+                        "durationMs",
+                        "alignment"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The prepared plan, voice or pronunciation refresh selection changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Compute admission or usage is limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until retry.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Request failed. Inspect error.code and error.message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "preview"
+                        ]
+                      },
+                      "planId": {
+                        "type": "string"
+                      },
+                      "planSignature": {
+                        "type": "string"
+                      },
+                      "offset": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "planId",
+                      "planSignature"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "render"
+                        ]
+                      },
+                      "planId": {
+                        "type": "string"
+                      },
+                      "planSignature": {
+                        "type": "string"
+                      },
+                      "identity": {
+                        "type": "string"
+                      },
+                      "ordinal": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "planId",
+                      "planSignature",
+                      "identity",
+                      "ordinal"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "description": "Local English Kokoro MP3 only. Preview compares former and current phonemes in bounded pages without synthesizing. Render returns one affected sentence with original word offsets and checksums from the owned plan. The canonical audio, exports and positions are unchanged; a client may store the verified correction separately."
       }
     },
     "/documents/{id}/playback/sessions": {
