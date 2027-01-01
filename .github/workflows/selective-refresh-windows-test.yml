@@ -45,9 +45,26 @@ jobs:
           if (!(Test-Path -LiteralPath "$path/OpenReader Desktop.exe")) { throw "Portable build unavailable" }
           @("Selective pronunciation refresh test build", "Git commit: $env:GITHUB_SHA", "Default profile: OpenReaderSelectiveRefreshTest", "Automatic updates and protocol registration disabled. Do not select an existing library profile without a verified backup and closing the installed app.") | Set-Content -LiteralPath "$path/TEST-BUILD.txt" -Encoding UTF8
           Get-FileHash -LiteralPath "$path/OpenReader Desktop.exe" -Algorithm SHA256 | Format-List | Out-String | Add-Content -LiteralPath "$path/TEST-BUILD.txt"
+      - name: Archive complete portable runtime
+        shell: pwsh
+        run: |
+          $path = "desktop/dist/win-unpacked"
+          $archive = "desktop/dist/OpenReader-SelectiveRefresh-Windows-x64-portable.zip"
+          if (!(Test-Path -LiteralPath "$path/resources/runtime/app/.next/BUILD_ID")) { throw "Packaged Next runtime missing BUILD_ID" }
+          # Archive directly: upload-artifact excludes dot-prefixed directories
+          # by default. A single explicit ZIP preserves the complete runtime.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $path).Path, (Join-Path (Get-Location) $archive), [IO.Compression.CompressionLevel]::Fastest, $false)
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $archive).Path)
+          try {
+            if (!$zip.GetEntry("resources/runtime/app/.next/BUILD_ID")) { throw "ZIP dropped the Next build" }
+            if (!$zip.GetEntry("TEST-BUILD.txt")) { throw "ZIP dropped provenance" }
+          } finally { $zip.Dispose() }
+          Get-FileHash -LiteralPath $archive -Algorithm SHA256
       - uses: actions/upload-artifact@v7
         with:
           name: OpenReader-SelectiveRefresh-Windows-x64-portable
-          path: desktop/dist/win-unpacked/
+          path: desktop/dist/OpenReader-SelectiveRefresh-Windows-x64-portable.zip
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
