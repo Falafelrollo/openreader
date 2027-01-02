@@ -395,17 +395,18 @@ async function getRuntime(
   return runtime;
 }
 
-/** Affected by the medial-apostrophe repair, not simply containing one. */
+/** Affected by either the medial-apostrophe or dialogue No. repair; compare exact legacy phonemes. */
 export async function kokoroMedialApostropheChanges(texts: readonly string[], voice: string): Promise<boolean[]> {
   const blend = parseVoiceBlend(voice);
   const language = kokoroVoiceLanguage(blend[0]!.voice);
   if (language !== 'us' && language !== 'gb') return texts.map(() => false);
-  if (!texts.some(text => /(?<=\p{L})['‘’`´](?=\p{L})/u.test(text))) return texts.map(() => false);
+  const candidate = (text: string) => /(?<=\p{L})['‘’\x60´](?=\p{L})/u.test(text) || /\bno\.\s/iu.test(text);
+  if (!texts.some(candidate)) return texts.map(() => false);
   const kokoro = await getRuntime(undefined, { voices: blend.map(entry => entry.voice), language });
   const g2p = await kokoro.g2p(language);
   if (!(g2p instanceof G2P)) throw new Error('English Kokoro phonemizer is unavailable');
-  return texts.map(text => /(?<=\p{L})['‘’`´](?=\p{L})/u.test(text)
-    && g2p.phonemize(text, { legacyMedialApostrophes: true }).phonemes !== g2p.phonemize(text).phonemes);
+  return texts.map(text => candidate(text)
+    && g2p.phonemize(text, { legacyMedialApostrophes: true, legacyDialogueNo: true }).phonemes !== g2p.phonemize(text).phonemes);
 }
 
 /** Downloads and loads the model ahead of the first segment. */

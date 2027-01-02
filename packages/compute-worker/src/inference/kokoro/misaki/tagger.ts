@@ -31,6 +31,28 @@ const QUOTES = new Set(['"', '“', '”', "'", '‘', '’', '«', '»']);
 const OPEN_QUOTES = new Set(['“', '«']);
 const CLOSE_QUOTES = new Set(['”', '»']);
 
+const NUMBER_LABEL_WORDS = new Set([
+  'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
+  'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen',
+  'eighteen', 'nineteen', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy',
+  'eighty', 'ninety',
+]);
+
+/** "No." is a number label in "No. 12", but an ordinary word followed
+ * by sentence punctuation in dialogue ("No. I disagree."). A bare uppercase
+ * I or a capitalized number word is ambiguous; prefer normal sentence speech.
+ * Preserve existing numeric, lower-case spelled and multi-letter Roman labels. */
+function followsNumberLabel(characters: string[], offset: number): boolean {
+  while (offset < characters.length && /\s/u.test(characters[offset]!)) offset += 1;
+  if (offset >= characters.length) return false;
+  if (DIGIT.test(characters[offset]!)) return true;
+  let end = offset;
+  while (end < characters.length && LETTER.test(characters[end]!) && end - offset < 16) end += 1;
+  if (isWordChar(characters[end])) return false;
+  const word = characters.slice(offset, end).join('');
+  return NUMBER_LABEL_WORDS.has(word) || /^[IVXLCDM]{2,}$/u.test(word);
+}
+
 function isWordChar(character: string | undefined): boolean {
   return character !== undefined && WORD_CHAR.test(character);
 }
@@ -44,7 +66,7 @@ function isWordChar(character: string | undefined): boolean {
  * dotted entries ("Mr.", "Dr."), which keep their full stop when one follows,
  * as spaCy's tokenizer exceptions do upstream.
  */
-export function splitWords(text: string, abbreviations: ReadonlySet<string>): Array<{ start: number; end: number }> {
+export function splitWords(text: string, abbreviations: ReadonlySet<string>, legacyDialogueNo = false): Array<{ start: number; end: number }> {
   const characters = Array.from(text);
   const offsets: number[] = [];
   let position = 0;
@@ -94,6 +116,7 @@ export function splitWords(text: string, abbreviations: ReadonlySet<string>): Ar
       characters[end] === '.'
       && end + 1 < characters.length
       && /\s/u.test(characters[end + 1]!)
+      && (legacyDialogueNo || characters.slice(index, end).join('').toLowerCase() !== 'no' || followsNumberLabel(characters, end + 1))
       && abbreviations.has(`${characters.slice(index, end).join('')}.`)
     ) {
       end += 1;
@@ -227,8 +250,8 @@ function mapPunctuationTag(character: string, previous: string | undefined): str
 }
 
 /** Word and punctuation spans of `text`, each with a Penn-style tag. */
-export function tagText(text: string, abbreviations: ReadonlySet<string>): TaggedSlice[] {
-  const spans = splitWords(text, abbreviations);
+export function tagText(text: string, abbreviations: ReadonlySet<string>, legacyDialogueNo = false): TaggedSlice[] {
+  const spans = splitWords(text, abbreviations, legacyDialogueNo);
   if (spans.length === 0) return [];
   const terms = spans.some((span) => isWordChar(text.slice(span.start, span.end).charAt(0)))
     ? wordTags(text)

@@ -14,7 +14,7 @@ import { withAbortableTimeout } from './segment-generation';
 import { stripId3Tag } from './ffmpeg-export';
 import type { TtsVoicePreviewDeps } from './voice-preview';
 
-export const PRONUNCIATION_REFRESH_REVISION = 'kokoro-medial-apostrophes-v1';
+export const PRONUNCIATION_REFRESH_REVISION = 'kokoro-dialogue-no-v2';
 export const PRONUNCIATION_REFRESH_PAGE_SIZE = 256;
 export type PronunciationRefreshRequest = {
   documentId: string; documentVersion: number; readerType: 'pdf' | 'epub' | 'html';

@@ -18,6 +18,7 @@ import { G2P } from '../../src/inference/kokoro/misaki/g2p';
 import { LetterToSound } from '../../src/inference/kokoro/misaki/letter-to-sound';
 import { Lexicon, US_VOCAB } from '../../src/inference/kokoro/misaki/lexicon';
 import { NumberToWords } from '../../src/inference/kokoro/misaki/number-to-words';
+import { splitWords } from '../../src/inference/kokoro/misaki/tagger';
 
 const fixtureDir = path.resolve(process.cwd(), 'packages/compute-worker/tests/fixtures/kokoro-g2p');
 const fixture = (name: string) => readFileSync(path.join(fixtureDir, name), 'utf8');
@@ -100,6 +101,26 @@ describe('Misaki G2P', () => {
     expect(phonemes).toBe(say("Gand'alf met Zorva'nel."));
     expect(phonemes).not.toContain(g2p.unk);
     expect(tokens.map((token) => token.text + token.whitespace).join('')).toBe(text);
+  });
+
+  it('restores malformed apostrophes without shifting timing text after skipped characters', () => {
+    for (const dialect of [g2p, createG2P(true)]) {
+      const canonical = dialect.phonemize("1980's music by Gand'alf.");
+      const malformed = dialect.phonemize("1980's music by Gand`alf.");
+      expect(malformed.phonemes).toBe(canonical.phonemes);
+      expect(malformed.tokens.map(({ text, whitespace }) => text + whitespace))
+        .toEqual(canonical.tokens.map(({ text, whitespace }) => text.replace("Gand'alf", 'Gand`alf') + whitespace));
+      expect(malformed.tokens.map(({ text }) => text)).toContain('music');
+      expect(malformed.tokens.map(({ text }) => text)).toContain('by');
+
+      // Keep accent spelling through split-and-merged subtokens and explicit
+      // pronunciation overrides, without changing unrelated punctuation.
+      const expected = dialect.phonemize("1980's [Gand'Alf met Zorva'nel](/hello/)  Don’t stop.");
+      const actual = dialect.phonemize("1980's [Gand`Alf met Zorva´nel](/hello/)  Don’t stop.");
+      expect(actual.phonemes).toBe(expected.phonemes);
+      expect(actual.tokens.map(({ text, whitespace }) => text + whitespace))
+        .toEqual(expected.tokens.map(({ text, whitespace }) => text.replace("Gand'Alf", 'Gand`Alf').replace("Zorva'nel", 'Zorva´nel') + whitespace));
+    }
   });
 
   it('drops the apostrophe of a plural possessive', () => {
@@ -215,6 +236,45 @@ describe('Misaki G2P', () => {
   it('does not expand a unit standing alone', () => {
     expect(say('Wait a min.')).not.toContain('mˈɪnəts');
     expect(say('Ft. Worth')).not.toContain('fˈit');
+  });
+
+  it('distinguishes a dialogue No. from a numbered label without altering source spans', () => {
+    const abbreviations = new Set(['No.', 'no.', 'Mr.', 'Dr.']);
+    const pieces = (text: string) => splitWords(text, abbreviations).map(({ start, end }) => text.slice(start, end));
+    for (const text of ['No. Also', 'No. I disagree.', 'No. One day', 'no. he left', 'No.\nNext']) {
+      const first = text.startsWith('no') ? 'no' : 'No';
+      expect(pieces(text).slice(0, 2), text).toEqual([first, '.']);
+    }
+    for (const text of ['No. 12', 'No. 6A', 'No. one', 'No. IV', 'no. 3', 'No.   42']) {
+      expect(pieces(text)[0], text).toBe(text.slice(0, 3));
+    }
+    expect(pieces('Dr. Tom Mr. Smith')).toEqual(['Dr.', 'Tom', 'Mr.', 'Smith']);
+
+    // The pinned fixture already contains the real abbreviation phonemes.
+    // Inject only the test's ordinary "no" entry so the comparison exercises
+    // both dictionary paths without requiring the full production dictionary.
+    for (const british of [false, true]) {
+      const dialect = british ? 'gb' : 'us';
+      const gold = JSON.parse(fixture(dialect + '_gold.json'));
+      const ordinary = british ? 'nˈQ' : 'nˈO';
+      const number = gold['No.'];
+      const engine = new G2P({
+        lexicon: new Lexicon({ british, data: { gold: { ...gold, no: ordinary, No: ordinary },
+          silver: JSON.parse(fixture(dialect + '_silver.json')) },
+          letterToSound: british ? britishLts : lts }),
+      });
+      const plain = 'No. hello.';
+      const answer = engine.phonemize(plain);
+      expect(answer.phonemes.startsWith(ordinary + '. '), dialect).toBe(true);
+      expect(answer.tokens.map(token => token.text + token.whitespace).join('')).toBe(plain);
+      const legacy = engine.phonemize(plain, { legacyDialogueNo: true });
+      expect(legacy.tokens[0]?.phonemes, dialect).toBe(number);
+      expect(legacy.phonemes).not.toBe(answer.phonemes);
+      const label = engine.phonemize('No. 12');
+      expect(engine.phonemize('No. 12', { legacyDialogueNo: true }).phonemes).toBe(label.phonemes);
+      expect(label.tokens[0]?.phonemes, dialect).toBe(number);
+      expect(label.tokens.map(token => token.text + token.whitespace).join('')).toBe('No. 12');
+    }
   });
 
   it('keeps a dotted title and its full stop together', () => {
